@@ -10,6 +10,8 @@ class RDHeaderStruct:
         self.vertex_lines = []
         self.fragment_lines = []
         self.compute_lines = []
+        self.tesselation_control_lines = []
+        self.tesselation_evaluation_lines = []
         self.raygen_lines = []
         self.any_hit_lines = []
         self.closest_hit_lines = []
@@ -19,6 +21,8 @@ class RDHeaderStruct:
         self.vertex_included_files = []
         self.fragment_included_files = []
         self.compute_included_files = []
+        self.tesselation_control_included_files = []
+        self.tesselation_evaluation_included_files = []
         self.raygen_included_files = []
         self.any_hit_included_files = []
         self.closest_hit_included_files = []
@@ -30,6 +34,8 @@ class RDHeaderStruct:
         self.vertex_offset = 0
         self.fragment_offset = 0
         self.compute_offset = 0
+        self.tesselation_control_offset = 0
+        self.tesselation_evaluation_offset = 0
         self.raygen_offset = 0
         self.any_hit_offset = 0
         self.closest_hit_offset = 0
@@ -65,6 +71,20 @@ def include_file_in_rd_header(filename: str, header_data: RDHeaderStruct, depth:
                 line = fs.readline()
                 header_data.line_offset += 1
                 header_data.compute_offset = header_data.line_offset
+                continue
+
+            if line.find("#[tesselation_control]") != -1:
+                header_data.reading = "tesselation_control"
+                line = fs.readline()
+                header_data.line_offset += 1
+                header_data.tesselation_control_offset = header_data.line_offset
+                continue
+
+            if line.find("#[tesselation_evaluation]") != -1:
+                header_data.reading = "tesselation_evaluation"
+                line = fs.readline()
+                header_data.line_offset += 1
+                header_data.tesselation_evaluation_offset = header_data.line_offset
                 continue
 
             if line.find("#[raygen]") != -1:
@@ -123,6 +143,14 @@ def include_file_in_rd_header(filename: str, header_data: RDHeaderStruct, depth:
                     header_data.compute_included_files += [included_file]
                     if include_file_in_rd_header(included_file, header_data, depth + 1) is None:
                         print_error(f'In file "{filename}": #include "{includeline}" could not be found!"')
+                elif included_file not in header_data.tesselation_control_included_files and header_data.reading == "tesselation_control":
+                    header_data.tesselation_control_included_files += [included_file]
+                    if include_file_in_rd_header(included_file, header_data, depth + 1) is None:
+                        print_error(f'In file "{filename}": #include "{includeline}" could not be found!"')
+                elif included_file not in header_data.tesselation_evaluation_included_files and header_data.reading == "tesselation_evaluation":
+                    header_data.tesselation_evaluation_included_files += [included_file]
+                    if include_file_in_rd_header(included_file, header_data, depth + 1) is None:
+                        print_error(f'In file "{filename}": #include "{includeline}" could not be found!"')
                 elif included_file not in header_data.raygen_included_files and header_data.reading == "raygen":
                     header_data.raygen_included_files += [included_file]
                     if include_file_in_rd_header(included_file, header_data, depth + 1) is None:
@@ -159,6 +187,10 @@ def include_file_in_rd_header(filename: str, header_data: RDHeaderStruct, depth:
                 header_data.fragment_lines += [line]
             if header_data.reading == "compute":
                 header_data.compute_lines += [line]
+            if header_data.reading == "tesselation_control":
+                header_data.tesselation_control_lines += [line]
+            if header_data.reading == "tesselation_evaluation":
+                header_data.tesselation_evaluation_lines += [line]
             if header_data.reading == "raygen":
                 header_data.raygen_lines += [line]
             if header_data.reading == "any_hit":
@@ -179,6 +211,10 @@ def include_file_in_rd_header(filename: str, header_data: RDHeaderStruct, depth:
 def build_rd_header(filename: str, shader: str) -> None:
     include_file_in_rd_header(shader, header_data := RDHeaderStruct(), 0)
     class_name = os.path.basename(shader).replace(".glsl", "").title().replace("_", "").replace(".", "") + "ShaderRD"
+
+    has_tesselation = bool(header_data.tesselation_control_lines)
+    if has_tesselation != bool(header_data.tesselation_evaluation_lines):
+        print_error(f'In file "{shader}": tesselation needs both #[tesselation_control] and #[tesselation_evaluation].')
 
     if (
         header_data.raygen_lines
@@ -211,6 +247,13 @@ def build_rd_header(filename: str, shader: str) -> None:
         else:
             setup_args.append(f"_code.get_data() + {len(buffer)}")
             buffer += "\n".join(lines).encode() + b"\n\0"
+
+    # Optional tessellation stages are passed after the class name.
+    tesselation_args = ""
+    if has_tesselation:
+        for lines in (header_data.tesselation_control_lines, header_data.tesselation_evaluation_lines):
+            tesselation_args += f", _code.get_data() + {len(buffer)}"
+            buffer += "\n".join(lines).encode() + b"\n\0"
     compressed = compress_buffer(buffer)
 
     with generated_wrapper(filename) as file:
@@ -225,7 +268,7 @@ public:
 		}};
 		const CharString _code = _decompress_code(_code_compressed, {len(compressed)}, {len(buffer)});
 
-		{setup_function}({", ".join(setup_args)}, "{class_name}");
+		{setup_function}({", ".join(setup_args)}, "{class_name}"{tesselation_args});
 	}}
 }};
 """)

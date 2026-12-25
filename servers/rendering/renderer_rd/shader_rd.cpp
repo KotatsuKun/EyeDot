@@ -60,6 +60,8 @@ void ShaderRD::_add_stage(const char *p_code, StageType p_stage_type) {
 		} else if (l.begins_with("#GLOBALS")) {
 			switch (p_stage_type) {
 				case STAGE_TYPE_VERTEX:
+				case STAGE_TYPE_TESSELATION_CONTROL:
+				case STAGE_TYPE_TESSELATION_EVALUATION:
 					chunk.type = StageTemplate::Chunk::TYPE_VERTEX_GLOBALS;
 					break;
 				case STAGE_TYPE_FRAGMENT:
@@ -157,8 +159,10 @@ CharString ShaderRD::_decompress_code(const uint8_t *p_compressed, int p_compres
 	return code;
 }
 
-void ShaderRD::setup(const char *p_vertex_code, const char *p_fragment_code, const char *p_compute_code, const char *p_name) {
+void ShaderRD::setup(const char *p_vertex_code, const char *p_fragment_code, const char *p_compute_code, const char *p_name, const char *p_tesselation_control_code, const char *p_tesselation_evaluation_code) {
 	name = p_name;
+
+	ERR_FAIL_COND_MSG((p_tesselation_control_code == nullptr) != (p_tesselation_evaluation_code == nullptr), "Tessellation needs both the control and evaluation stages.");
 
 	if (p_compute_code) {
 		_add_stage(p_compute_code, STAGE_TYPE_COMPUTE);
@@ -170,6 +174,10 @@ void ShaderRD::setup(const char *p_vertex_code, const char *p_fragment_code, con
 		}
 		if (p_fragment_code) {
 			_add_stage(p_fragment_code, STAGE_TYPE_FRAGMENT);
+		}
+		if (p_tesselation_control_code) {
+			_add_stage(p_tesselation_control_code, STAGE_TYPE_TESSELATION_CONTROL);
+			_add_stage(p_tesselation_evaluation_code, STAGE_TYPE_TESSELATION_EVALUATION);
 		}
 	}
 
@@ -184,6 +192,12 @@ void ShaderRD::setup(const char *p_vertex_code, const char *p_fragment_code, con
 	tohash.append(p_fragment_code ? p_fragment_code : "");
 	tohash.append("[Compute]");
 	tohash.append(p_compute_code ? p_compute_code : "");
+	if (p_tesselation_control_code) {
+		tohash.append("[TesselationControl]");
+		tohash.append(p_tesselation_control_code);
+		tohash.append("[TesselationEvaluation]");
+		tohash.append(p_tesselation_evaluation_code);
+	}
 	tohash.append("[DebugInfo]");
 	tohash.append(Engine::get_singleton()->is_generate_spirv_debug_info_enabled() ? "1" : "0");
 
@@ -408,6 +422,20 @@ Vector<String> ShaderRD::_build_variant_stage_sources(uint32_t p_variant, Compil
 			_build_variant_code(builder, p_variant, p_data.version, stage_templates[STAGE_TYPE_FRAGMENT]);
 			stage_sources.write[RD::SHADER_STAGE_FRAGMENT] = builder.as_string();
 		}
+
+		if (!stage_templates[STAGE_TYPE_TESSELATION_CONTROL].chunks.is_empty()) {
+			// Tessellation control stage.
+			StringBuilder builder;
+			_build_variant_code(builder, p_variant, p_data.version, stage_templates[STAGE_TYPE_TESSELATION_CONTROL]);
+			stage_sources.write[RD::SHADER_STAGE_TESSELATION_CONTROL] = builder.as_string();
+		}
+
+		if (!stage_templates[STAGE_TYPE_TESSELATION_EVALUATION].chunks.is_empty()) {
+			// Tessellation evaluation stage.
+			StringBuilder builder;
+			_build_variant_code(builder, p_variant, p_data.version, stage_templates[STAGE_TYPE_TESSELATION_EVALUATION]);
+			stage_sources.write[RD::SHADER_STAGE_TESSELATION_EVALUATION] = builder.as_string();
+		}
 	}
 
 	return stage_sources;
@@ -477,6 +505,28 @@ RenderingServerTypes::ShaderNativeSourceCode ShaderRD::version_get_native_source
 
 			RenderingServerTypes::ShaderNativeSourceCode::Version::Stage stage;
 			stage.name = "fragment";
+			stage.code = builder.as_string();
+
+			source_code.versions.write[i].stages.push_back(stage);
+		}
+
+		if (pipeline_type == RD::PIPELINE_TYPE_RASTERIZATION && !stage_templates[STAGE_TYPE_TESSELATION_CONTROL].chunks.is_empty()) {
+			StringBuilder builder;
+			_build_variant_code(builder, i, version, stage_templates[STAGE_TYPE_TESSELATION_CONTROL]);
+
+			RenderingServerTypes::ShaderNativeSourceCode::Version::Stage stage;
+			stage.name = "tesselation_control";
+			stage.code = builder.as_string();
+
+			source_code.versions.write[i].stages.push_back(stage);
+		}
+
+		if (pipeline_type == RD::PIPELINE_TYPE_RASTERIZATION && !stage_templates[STAGE_TYPE_TESSELATION_EVALUATION].chunks.is_empty()) {
+			StringBuilder builder;
+			_build_variant_code(builder, i, version, stage_templates[STAGE_TYPE_TESSELATION_EVALUATION]);
+
+			RenderingServerTypes::ShaderNativeSourceCode::Version::Stage stage;
+			stage.name = "tesselation_evaluation";
 			stage.code = builder.as_string();
 
 			source_code.versions.write[i].stages.push_back(stage);
@@ -1193,7 +1243,7 @@ Vector<RD::ShaderStageSPIRVData> ShaderRD::compile_stages(const Vector<String> &
 	}
 
 	if (compilation_failed) {
-		ERR_PRINT("Error compiling " + String(compilation_failed_stage == RD::SHADER_STAGE_COMPUTE ? "Compute " : (compilation_failed_stage == RD::SHADER_STAGE_VERTEX ? "Vertex" : "Fragment")) + " shader.");
+		ERR_PRINT("Error compiling shader stage " + itos(compilation_failed_stage) + " (RD::ShaderStage).");
 		ERR_PRINT(error);
 
 #ifdef DEBUG_ENABLED
