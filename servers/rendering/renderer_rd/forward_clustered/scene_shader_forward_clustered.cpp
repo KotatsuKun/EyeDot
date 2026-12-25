@@ -223,6 +223,10 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 		WARN_PRINT("Tessellation disabled: points, particle trails and custom varyings are not supported yet.");
 		uses_tessellation = false;
 	}
+	if (uses_tessellation && !RD::get_singleton()->has_feature(RD::SUPPORTS_TESSELLATION)) {
+		WARN_PRINT_ONCE("Tessellation is not supported by this GPU or rendering driver. Rendering without it.");
+		uses_tessellation = false;
+	}
 	if (uses_tessellation) {
 		gen_code.defines.push_back("\n#define USE_TESSELLATION\n");
 		gen_code.defines.push_back("#define NORMAL_USED\n");

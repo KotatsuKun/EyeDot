@@ -1016,9 +1016,9 @@ void main() {
 
 #ifdef USE_FRACTIONAL_SPACING
 // New segments grow out gradually as the level changes.
-layout(triangles, fractional_odd_spacing, ccw) in;
+layout(triangles, fractional_odd_spacing, cw) in;
 #else
-layout(triangles, equal_spacing, ccw) in;
+layout(triangles, equal_spacing, cw) in;
 #endif
 
 invariant gl_Position;
@@ -1188,6 +1188,35 @@ void main() {
 #if defined(NORMAL_USED) && !defined(MODE_DUAL_PARABOLOID) && !defined(MODE_RENDER_MATERIAL)
 	float height = b.x * tess_params_in[0].y + b.y * tess_params_in[1].y + b.z * tess_params_in[2].y;
 	vertex_interp += normalize(normal_interp) * shape * height;
+
+#ifdef TESS_HEIGHT_MAP_BINDING
+	// Tilt the normal by the slope of the height map.
+	// 1. How far the surface moves in view space per unit of U and of V.
+	vec3 e1 = vertex_interp_in[1] - vertex_interp_in[0];
+	vec3 e2 = vertex_interp_in[2] - vertex_interp_in[0];
+	vec2 d1 = uv_interp_in[1] - uv_interp_in[0];
+	vec2 d2 = uv_interp_in[2] - uv_interp_in[0];
+	float uv_det = d1.x * d2.y - d2.x * d1.y;
+	if (abs(uv_det) > 1e-12) {
+		vec3 dpdu = (e1 * d2.y - e2 * d1.y) / uv_det;
+		vec3 dpdv = (e2 * d1.x - e1 * d2.x) / uv_det;
+
+		// 2. How much the height changes per unit of U and of V (one texel each way).
+		vec2 texel = 1.0 / vec2(textureSize(tess_height_texture, 0));
+		float dhdu = (sample_height(uv_interp + vec2(texel.x, 0.0)) - sample_height(uv_interp - vec2(texel.x, 0.0))) / (2.0 * texel.x);
+		float dhdv = (sample_height(uv_interp + vec2(0.0, texel.y)) - sample_height(uv_interp - vec2(0.0, texel.y))) / (2.0 * texel.y);
+
+		// 3. Turn both into a slope along the surface and lean the normal away from it.
+		vec3 n = normalize(normal_interp);
+		vec3 r1 = cross(dpdv, n);
+		vec3 r2 = cross(n, dpdu);
+		float area = dot(dpdu, r1);
+		if (abs(area) > 1e-12) {
+			vec3 slope = (r1 * dhdu + r2 * dhdv) / area;
+			normal_interp = normalize(n - height * slope);
+		}
+	}
+#endif
 #endif
 }
 
