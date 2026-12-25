@@ -256,6 +256,7 @@ public:
 		bool uses_bent_normal_map = false;
 		bool wireframe = false;
 		bool uses_tessellation = false;
+		bool uses_fractional_spacing = false;
 
 		bool unshaded = false;
 		bool uses_vertex = false;

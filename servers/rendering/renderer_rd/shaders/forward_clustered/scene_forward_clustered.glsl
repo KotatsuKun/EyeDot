@@ -453,7 +453,7 @@ void vertex_shader(vec3 vertex_input,
 #endif
 
 	float tess_level = 8.0;
-	float tess_bump_height = 0.15;
+	float tess_height = 0.15;
 
 	{
 #CODE : VERTEX
@@ -544,8 +544,8 @@ void vertex_shader(vec3 vertex_input,
 	tess_offset_clip = vec4(0.0);
 	tess_params = vec2(tess_level, 0.0);
 #else
-	tess_offset_clip = projection_matrix * vec4(normal_interp * tess_bump_height, 0.0);
-	tess_params = vec2(tess_level, tess_bump_height);
+	tess_offset_clip = projection_matrix * vec4(normal_interp * tess_height, 0.0);
+	tess_params = vec2(tess_level, tess_height);
 #endif
 #endif
 
@@ -1009,9 +1009,17 @@ void main() {
 
 #version 450
 
+// Lets us read a texture with texelFetch, without a sampler object.
+#extension GL_EXT_samplerless_texture_functions : require
+
 #VERSION_DEFINES
 
+#ifdef USE_FRACTIONAL_SPACING
+// New segments grow out gradually as the level changes.
+layout(triangles, fractional_odd_spacing, ccw) in;
+#else
 layout(triangles, equal_spacing, ccw) in;
+#endif
 
 invariant gl_Position;
 
@@ -1100,6 +1108,25 @@ layout(location = 14) out vec2 point_coord_interp;
 layout(location = 15) in vec4 tess_offset_clip_in[];
 layout(location = 16) in vec2 tess_params_in[];
 
+#ifdef TESS_HEIGHT_MAP_BINDING
+layout(set = MATERIAL_UNIFORM_SET, binding = TESS_HEIGHT_MAP_BINDING) uniform texture2D tess_height_texture;
+
+// Bilinear filtering with repeat, done by hand on mip level 0.
+float sample_height(vec2 uv) {
+	ivec2 size = textureSize(tess_height_texture, 0);
+	vec2 pos = uv * vec2(size) - 0.5;
+	ivec2 base = ivec2(floor(pos));
+	vec2 f = fract(pos);
+	ivec2 p0 = ivec2(mod(vec2(base), vec2(size)));
+	ivec2 p1 = ivec2(mod(vec2(base + 1), vec2(size)));
+	float a = texelFetch(tess_height_texture, p0, 0).r;
+	float b = texelFetch(tess_height_texture, ivec2(p1.x, p0.y), 0).r;
+	float c = texelFetch(tess_height_texture, ivec2(p0.x, p1.y), 0).r;
+	float d = texelFetch(tess_height_texture, p1, 0).r;
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+#endif
+
 void main() {
 	vec3 b = gl_TessCoord;
 	vertex_interp = b.x * vertex_interp_in[0] + b.y * vertex_interp_in[1] + b.z * vertex_interp_in[2];
@@ -1144,9 +1171,14 @@ void main() {
 	point_coord_interp = b.x * point_coord_interp_in[0] + b.y * point_coord_interp_in[1] + b.z * point_coord_interp_in[2];
 #endif
 
+#ifdef TESS_HEIGHT_MAP_BINDING
+	// uv_interp was interpolated above, so this is the UV of the new vertex.
+	float shape = sample_height(uv_interp);
+#else
 	// Test shape: 0 on triangle edges (no cracks), 1 at the centre.
-	float bump = 27.0 * b.x * b.y * b.z;
-	vec4 offset = bump * (b.x * tess_offset_clip_in[0] + b.y * tess_offset_clip_in[1] + b.z * tess_offset_clip_in[2]);
+	float shape = 27.0 * b.x * b.y * b.z;
+#endif
+	vec4 offset = shape * (b.x * tess_offset_clip_in[0] + b.y * tess_offset_clip_in[1] + b.z * tess_offset_clip_in[2]);
 
 	gl_Position = b.x * gl_in[0].gl_Position + b.y * gl_in[1].gl_Position + b.z * gl_in[2].gl_Position + offset;
 #if defined(MOTION_VECTORS)
@@ -1155,7 +1187,7 @@ void main() {
 #endif
 #if defined(NORMAL_USED) && !defined(MODE_DUAL_PARABOLOID) && !defined(MODE_RENDER_MATERIAL)
 	float height = b.x * tess_params_in[0].y + b.y * tess_params_in[1].y + b.z * tess_params_in[2].y;
-	vertex_interp += normalize(normal_interp) * bump * height;
+	vertex_interp += normalize(normal_interp) * shape * height;
 #endif
 }
 

@@ -73,6 +73,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	uses_bent_normal_map = false;
 	wireframe = false;
 	uses_tessellation = false;
+	uses_fractional_spacing = false;
 
 	unshaded = false;
 	uses_vertex = false;
@@ -122,6 +123,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	actions.render_mode_flags["wireframe"] = &wireframe;
 	actions.render_mode_flags["particle_trails"] = &uses_particle_trails;
 	actions.render_mode_flags["tessellation"] = &uses_tessellation;
+	actions.render_mode_flags["tessellation_fractional"] = &uses_fractional_spacing;
 	actions.render_mode_flags["world_vertex_coords"] = &uses_world_coordinates;
 
 	actions.usage_flag_pointers["ALPHA"] = &uses_alpha;
@@ -152,7 +154,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	actions.write_flag_pointers["MODELVIEW_MATRIX"] = &writes_modelview_or_projection;
 	actions.write_flag_pointers["PROJECTION_MATRIX"] = &writes_modelview_or_projection;
 	actions.write_flag_pointers["VERTEX"] = &uses_vertex;
-	actions.write_flag_pointers["TESS_BUMP_HEIGHT"] = &uses_vertex;
+	actions.write_flag_pointers["TESS_HEIGHT"] = &uses_vertex;
 	actions.write_flag_pointers["POSITION"] = &uses_position;
 	actions.write_flag_pointers["TANGENT"] = &writes_tangent;
 	actions.write_flag_pointers["BINORMAL"] = &writes_tangent;
@@ -224,6 +226,17 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	if (uses_tessellation) {
 		gen_code.defines.push_back("\n#define USE_TESSELLATION\n");
 		gen_code.defines.push_back("#define NORMAL_USED\n");
+		if (uses_fractional_spacing) {
+			gen_code.defines.push_back("#define USE_FRACTIONAL_SPACING\n");
+		}
+
+		// A sampler2D named "tess_height_map" switches from the test dome to the texture.
+		const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform>::Iterator height_map = uniforms.find("tess_height_map");
+		if (height_map && height_map->value.type == ShaderLanguage::TYPE_SAMPLER2D) {
+			// Material textures start at binding 1; binding 0 is the uniform buffer.
+			gen_code.defines.push_back("#define TESS_HEIGHT_MAP_BINDING " + itos(1 + height_map->value.texture_binding) + "\n");
+			gen_code.defines.push_back("#define UV_USED\n");
+		}
 	}
 
 #if 0
@@ -743,7 +756,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.renames["COLOR"] = "color_interp";
 		actions.renames["POINT_SIZE"] = "point_size";
 		actions.renames["TESS_LEVEL"] = "tess_level";
-		actions.renames["TESS_BUMP_HEIGHT"] = "tess_bump_height";
+		actions.renames["TESS_HEIGHT"] = "tess_height";
 		actions.renames["INSTANCE_ID"] = "INSTANCE_INDEX";
 		actions.renames["VERTEX_ID"] = "VERTEX_INDEX";
 		actions.renames["Z_CLIP_SCALE"] = "z_clip_scale";
