@@ -72,6 +72,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	uses_normal_map = false;
 	uses_bent_normal_map = false;
 	wireframe = false;
+	uses_tessellation = false;
 
 	unshaded = false;
 	uses_vertex = false;
@@ -120,6 +121,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	actions.render_mode_flags["unshaded"] = &unshaded;
 	actions.render_mode_flags["wireframe"] = &wireframe;
 	actions.render_mode_flags["particle_trails"] = &uses_particle_trails;
+	actions.render_mode_flags["tessellation"] = &uses_tessellation;
 	actions.render_mode_flags["world_vertex_coords"] = &uses_world_coordinates;
 
 	actions.usage_flag_pointers["ALPHA"] = &uses_alpha;
@@ -150,6 +152,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	actions.write_flag_pointers["MODELVIEW_MATRIX"] = &writes_modelview_or_projection;
 	actions.write_flag_pointers["PROJECTION_MATRIX"] = &writes_modelview_or_projection;
 	actions.write_flag_pointers["VERTEX"] = &uses_vertex;
+	actions.write_flag_pointers["TESS_BUMP_HEIGHT"] = &uses_vertex;
 	actions.write_flag_pointers["POSITION"] = &uses_position;
 	actions.write_flag_pointers["TANGENT"] = &writes_tangent;
 	actions.write_flag_pointers["BINORMAL"] = &writes_tangent;
@@ -213,6 +216,15 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	stencil_flags = stencil_readi | stencil_writei | stencil_write_depth_faili;
 	stencil_compare = StencilCompare(stencil_comparei);
 	stencil_reference = stencil_referencei;
+
+	if (uses_tessellation && (uses_point_size || uses_particle_trails || code.contains("varying "))) {
+		WARN_PRINT("Tessellation disabled: points, particle trails and custom varyings are not supported yet.");
+		uses_tessellation = false;
+	}
+	if (uses_tessellation) {
+		gen_code.defines.push_back("\n#define USE_TESSELLATION\n");
+		gen_code.defines.push_back("#define NORMAL_USED\n");
+	}
 
 #if 0
 	print_line("**compiling shader:");
@@ -425,6 +437,10 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 	}
 
 	RD::PipelineRasterizationState raster_state;
+	if (uses_tessellation) {
+		primitive_rd = RD::RENDER_PRIMITIVE_TESSELATION_PATCH;
+		raster_state.patch_control_points = 3;
+	}
 	raster_state.cull_mode = p_pipeline_key.cull_mode;
 	raster_state.wireframe = wireframe || p_pipeline_key.wireframe;
 
@@ -726,6 +742,8 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.renames["UV2"] = "uv2_interp";
 		actions.renames["COLOR"] = "color_interp";
 		actions.renames["POINT_SIZE"] = "point_size";
+		actions.renames["TESS_LEVEL"] = "tess_level";
+		actions.renames["TESS_BUMP_HEIGHT"] = "tess_bump_height";
 		actions.renames["INSTANCE_ID"] = "INSTANCE_INDEX";
 		actions.renames["VERTEX_ID"] = "VERTEX_INDEX";
 		actions.renames["Z_CLIP_SCALE"] = "z_clip_scale";

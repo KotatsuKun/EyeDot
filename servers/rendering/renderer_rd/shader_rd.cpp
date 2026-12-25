@@ -30,15 +30,15 @@
 
 #include "shader_rd.h"
 
-#include "core/config/engine.h"
-#include "core/io/compression.h"
-#include "core/io/dir_access.h"
-#include "core/io/file_access.h"
-#include "core/object/worker_thread_pool.h"
-#include "core/os/os.h"
-#include "core/string/string_builder.h"
-#include "core/version.h"
-#include "servers/rendering/shader_include_db.h"
+#include "../../../core/config/engine.h"
+#include "../../../core/io/compression.h"
+#include "../../../core/io/dir_access.h"
+#include "../../../core/io/file_access.h"
+#include "../../../core/object/worker_thread_pool.h"
+#include "../../../core/os/os.h"
+#include "../../../core/string/string_builder.h"
+#include "../../../core/version.h"
+#include "../shader_include_db.h"
 
 #define ENABLE_SHADER_CACHE 1
 
@@ -423,14 +423,20 @@ Vector<String> ShaderRD::_build_variant_stage_sources(uint32_t p_variant, Compil
 			stage_sources.write[RD::SHADER_STAGE_FRAGMENT] = builder.as_string();
 		}
 
-		if (!stage_templates[STAGE_TYPE_TESSELATION_CONTROL].chunks.is_empty()) {
+		// Versions opt in to tessellation with a define; all others stay vertex/fragment.
+		bool use_tesselation = false;
+		for (const CharString &define : p_data.version->custom_defines) {
+			use_tesselation = use_tesselation || String(define.get_data()).contains("#define USE_TESSELLATION");
+		}
+
+		if (use_tesselation && !stage_templates[STAGE_TYPE_TESSELATION_CONTROL].chunks.is_empty()) {
 			// Tessellation control stage.
 			StringBuilder builder;
 			_build_variant_code(builder, p_variant, p_data.version, stage_templates[STAGE_TYPE_TESSELATION_CONTROL]);
 			stage_sources.write[RD::SHADER_STAGE_TESSELATION_CONTROL] = builder.as_string();
 		}
 
-		if (!stage_templates[STAGE_TYPE_TESSELATION_EVALUATION].chunks.is_empty()) {
+		if (use_tesselation && !stage_templates[STAGE_TYPE_TESSELATION_EVALUATION].chunks.is_empty()) {
 			// Tessellation evaluation stage.
 			StringBuilder builder;
 			_build_variant_code(builder, p_variant, p_data.version, stage_templates[STAGE_TYPE_TESSELATION_EVALUATION]);
