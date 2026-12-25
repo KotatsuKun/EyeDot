@@ -183,6 +183,13 @@ layout(location = 14) out vec2 point_coord_interp;
 
 invariant gl_Position;
 
+#ifdef USE_TESSELLATION
+layout(location = 15) out vec4 tess_offset_clip;
+layout(location = 16) out vec2 tess_params; // x: level, y: bump height
+invariant tess_offset_clip;
+invariant tess_params;
+#endif
+
 #GLOBALS
 
 #ifdef USE_DOUBLE_PRECISION
@@ -445,6 +452,9 @@ void vertex_shader(vec3 vertex_input,
 	float point_size = 1.0;
 #endif
 
+	float tess_level = 8.0;
+	float tess_bump_height = 0.15;
+
 	{
 #CODE : VERTEX
 	}
@@ -527,6 +537,16 @@ void vertex_shader(vec3 vertex_input,
 
 #ifdef USE_MULTIVIEW
 	combined_projected = combined_projection * vec4(vertex_interp, 1.0);
+#endif
+
+#ifdef USE_TESSELLATION
+#if defined(MODE_DUAL_PARABOLOID) || defined(MODE_RENDER_MATERIAL)
+	tess_offset_clip = vec4(0.0);
+	tess_params = vec2(tess_level, 0.0);
+#else
+	tess_offset_clip = projection_matrix * vec4(normal_interp * tess_bump_height, 0.0);
+	tess_params = vec2(tess_level, tess_bump_height);
+#endif
 #endif
 
 #ifdef MOTION_VECTORS
@@ -857,6 +877,286 @@ void main() {
 #endif
 
 			screen_position);
+}
+
+#[tesselation_control]
+
+#version 450
+
+#VERSION_DEFINES
+
+layout(vertices = 3) out;
+
+layout(location = 0) in vec3 vertex_interp_in[];
+layout(location = 0) out vec3 vertex_interp_out[];
+#if defined(NORMAL_USED)
+layout(location = 1) in vec3 normal_interp_in[];
+layout(location = 1) out vec3 normal_interp_out[];
+#endif
+#if defined(COLOR_USED)
+layout(location = 2) in vec4 color_interp_in[];
+layout(location = 2) out vec4 color_interp_out[];
+#endif
+#if defined(UV_USED)
+layout(location = 3) in vec2 uv_interp_in[];
+layout(location = 3) out vec2 uv_interp_out[];
+#endif
+#if defined(UV2_USED) || defined(USE_LIGHTMAP)
+layout(location = 4) in vec2 uv2_interp_in[];
+layout(location = 4) out vec2 uv2_interp_out[];
+#endif
+#if defined(TANGENT_USED)
+layout(location = 5) in vec3 tangent_interp_in[];
+layout(location = 5) out vec3 tangent_interp_out[];
+#endif
+#if defined(TANGENT_USED)
+layout(location = 6) in vec3 binormal_interp_in[];
+layout(location = 6) out vec3 binormal_interp_out[];
+#endif
+#if defined(MOTION_VECTORS)
+layout(location = 7) in vec4 screen_position_in[];
+layout(location = 7) out vec4 screen_position_out[];
+#endif
+#if defined(MOTION_VECTORS)
+layout(location = 8) in vec4 prev_screen_position_in[];
+layout(location = 8) out vec4 prev_screen_position_out[];
+#endif
+#if defined(MODE_DUAL_PARABOLOID)
+layout(location = 9) in float dp_clip_in[];
+layout(location = 9) out float dp_clip_out[];
+#endif
+layout(location = 10) in flat uint instance_index_interp_in[];
+layout(location = 10) out flat uint instance_index_interp_out[];
+#if defined(USE_MULTIVIEW)
+layout(location = 11) in vec4 combined_projected_in[];
+layout(location = 11) out vec4 combined_projected_out[];
+#endif
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && defined(USE_VERTEX_LIGHTING)
+layout(location = 12) in vec4 diffuse_light_interp_in[];
+layout(location = 12) out vec4 diffuse_light_interp_out[];
+#endif
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && defined(USE_VERTEX_LIGHTING)
+layout(location = 13) in vec4 specular_light_interp_in[];
+layout(location = 13) out vec4 specular_light_interp_out[];
+#endif
+#if defined(POINT_SIZE_USED) && defined(POINT_COORD_USED)
+layout(location = 14) in vec2 point_coord_interp_in[];
+layout(location = 14) out vec2 point_coord_interp_out[];
+#endif
+layout(location = 15) in vec4 tess_offset_clip_in[];
+layout(location = 15) out vec4 tess_offset_clip_out[];
+layout(location = 16) in vec2 tess_params_in[];
+layout(location = 16) out vec2 tess_params_out[];
+
+void main() {
+	gl_out[gl_InvocationID].gl_Position = gl_in[gl_InvocationID].gl_Position;
+	vertex_interp_out[gl_InvocationID] = vertex_interp_in[gl_InvocationID];
+#if defined(NORMAL_USED)
+	normal_interp_out[gl_InvocationID] = normal_interp_in[gl_InvocationID];
+#endif
+#if defined(COLOR_USED)
+	color_interp_out[gl_InvocationID] = color_interp_in[gl_InvocationID];
+#endif
+#if defined(UV_USED)
+	uv_interp_out[gl_InvocationID] = uv_interp_in[gl_InvocationID];
+#endif
+#if defined(UV2_USED) || defined(USE_LIGHTMAP)
+	uv2_interp_out[gl_InvocationID] = uv2_interp_in[gl_InvocationID];
+#endif
+#if defined(TANGENT_USED)
+	tangent_interp_out[gl_InvocationID] = tangent_interp_in[gl_InvocationID];
+#endif
+#if defined(TANGENT_USED)
+	binormal_interp_out[gl_InvocationID] = binormal_interp_in[gl_InvocationID];
+#endif
+#if defined(MOTION_VECTORS)
+	screen_position_out[gl_InvocationID] = screen_position_in[gl_InvocationID];
+#endif
+#if defined(MOTION_VECTORS)
+	prev_screen_position_out[gl_InvocationID] = prev_screen_position_in[gl_InvocationID];
+#endif
+#if defined(MODE_DUAL_PARABOLOID)
+	dp_clip_out[gl_InvocationID] = dp_clip_in[gl_InvocationID];
+#endif
+	instance_index_interp_out[gl_InvocationID] = instance_index_interp_in[gl_InvocationID];
+#if defined(USE_MULTIVIEW)
+	combined_projected_out[gl_InvocationID] = combined_projected_in[gl_InvocationID];
+#endif
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && defined(USE_VERTEX_LIGHTING)
+	diffuse_light_interp_out[gl_InvocationID] = diffuse_light_interp_in[gl_InvocationID];
+#endif
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && defined(USE_VERTEX_LIGHTING)
+	specular_light_interp_out[gl_InvocationID] = specular_light_interp_in[gl_InvocationID];
+#endif
+#if defined(POINT_SIZE_USED) && defined(POINT_COORD_USED)
+	point_coord_interp_out[gl_InvocationID] = point_coord_interp_in[gl_InvocationID];
+#endif
+	tess_offset_clip_out[gl_InvocationID] = tess_offset_clip_in[gl_InvocationID];
+	tess_params_out[gl_InvocationID] = tess_params_in[gl_InvocationID];
+
+	if (gl_InvocationID == 0) {
+		float l0 = clamp(tess_params_in[0].x, 1.0, 64.0);
+		float l1 = clamp(tess_params_in[1].x, 1.0, 64.0);
+		float l2 = clamp(tess_params_in[2].x, 1.0, 64.0);
+		gl_TessLevelOuter[0] = 0.5 * (l1 + l2);
+		gl_TessLevelOuter[1] = 0.5 * (l2 + l0);
+		gl_TessLevelOuter[2] = 0.5 * (l0 + l1);
+		gl_TessLevelInner[0] = (l0 + l1 + l2) / 3.0;
+	}
+}
+
+#[tesselation_evaluation]
+
+#version 450
+
+#VERSION_DEFINES
+
+layout(triangles, equal_spacing, ccw) in;
+
+invariant gl_Position;
+
+layout(location = 0) in vec3 vertex_interp_in[];
+layout(location = 0) out vec3 vertex_interp;
+#if defined(NORMAL_USED)
+layout(location = 1) in vec3 normal_interp_in[];
+#endif
+#if defined(NORMAL_USED)
+layout(location = 1) out vec3 normal_interp;
+#endif
+#if defined(COLOR_USED)
+layout(location = 2) in vec4 color_interp_in[];
+#endif
+#if defined(COLOR_USED)
+layout(location = 2) out vec4 color_interp;
+#endif
+#if defined(UV_USED)
+layout(location = 3) in vec2 uv_interp_in[];
+#endif
+#if defined(UV_USED)
+layout(location = 3) out vec2 uv_interp;
+#endif
+#if defined(UV2_USED) || defined(USE_LIGHTMAP)
+layout(location = 4) in vec2 uv2_interp_in[];
+#endif
+#if defined(UV2_USED) || defined(USE_LIGHTMAP)
+layout(location = 4) out vec2 uv2_interp;
+#endif
+#if defined(TANGENT_USED)
+layout(location = 5) in vec3 tangent_interp_in[];
+#endif
+#if defined(TANGENT_USED)
+layout(location = 5) out vec3 tangent_interp;
+#endif
+#if defined(TANGENT_USED)
+layout(location = 6) in vec3 binormal_interp_in[];
+#endif
+#if defined(TANGENT_USED)
+layout(location = 6) out vec3 binormal_interp;
+#endif
+#if defined(MOTION_VECTORS)
+layout(location = 7) in vec4 screen_position_in[];
+#endif
+#if defined(MOTION_VECTORS)
+layout(location = 7) out vec4 screen_position;
+#endif
+#if defined(MOTION_VECTORS)
+layout(location = 8) in vec4 prev_screen_position_in[];
+#endif
+#if defined(MOTION_VECTORS)
+layout(location = 8) out vec4 prev_screen_position;
+#endif
+#if defined(MODE_DUAL_PARABOLOID)
+layout(location = 9) in float dp_clip_in[];
+#endif
+#if defined(MODE_DUAL_PARABOLOID)
+layout(location = 9) out float dp_clip;
+#endif
+layout(location = 10) in flat uint instance_index_interp_in[];
+layout(location = 10) out flat uint instance_index_interp;
+#if defined(USE_MULTIVIEW)
+layout(location = 11) in vec4 combined_projected_in[];
+#endif
+#if defined(USE_MULTIVIEW)
+layout(location = 11) out vec4 combined_projected;
+#endif
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && defined(USE_VERTEX_LIGHTING)
+layout(location = 12) in vec4 diffuse_light_interp_in[];
+#endif
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && defined(USE_VERTEX_LIGHTING)
+layout(location = 12) out vec4 diffuse_light_interp;
+#endif
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && defined(USE_VERTEX_LIGHTING)
+layout(location = 13) in vec4 specular_light_interp_in[];
+#endif
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && defined(USE_VERTEX_LIGHTING)
+layout(location = 13) out vec4 specular_light_interp;
+#endif
+#if defined(POINT_SIZE_USED) && defined(POINT_COORD_USED)
+layout(location = 14) in vec2 point_coord_interp_in[];
+#endif
+#if defined(POINT_SIZE_USED) && defined(POINT_COORD_USED)
+layout(location = 14) out vec2 point_coord_interp;
+#endif
+layout(location = 15) in vec4 tess_offset_clip_in[];
+layout(location = 16) in vec2 tess_params_in[];
+
+void main() {
+	vec3 b = gl_TessCoord;
+	vertex_interp = b.x * vertex_interp_in[0] + b.y * vertex_interp_in[1] + b.z * vertex_interp_in[2];
+#if defined(NORMAL_USED)
+	normal_interp = b.x * normal_interp_in[0] + b.y * normal_interp_in[1] + b.z * normal_interp_in[2];
+#endif
+#if defined(COLOR_USED)
+	color_interp = b.x * color_interp_in[0] + b.y * color_interp_in[1] + b.z * color_interp_in[2];
+#endif
+#if defined(UV_USED)
+	uv_interp = b.x * uv_interp_in[0] + b.y * uv_interp_in[1] + b.z * uv_interp_in[2];
+#endif
+#if defined(UV2_USED) || defined(USE_LIGHTMAP)
+	uv2_interp = b.x * uv2_interp_in[0] + b.y * uv2_interp_in[1] + b.z * uv2_interp_in[2];
+#endif
+#if defined(TANGENT_USED)
+	tangent_interp = b.x * tangent_interp_in[0] + b.y * tangent_interp_in[1] + b.z * tangent_interp_in[2];
+#endif
+#if defined(TANGENT_USED)
+	binormal_interp = b.x * binormal_interp_in[0] + b.y * binormal_interp_in[1] + b.z * binormal_interp_in[2];
+#endif
+#if defined(MOTION_VECTORS)
+	screen_position = b.x * screen_position_in[0] + b.y * screen_position_in[1] + b.z * screen_position_in[2];
+#endif
+#if defined(MOTION_VECTORS)
+	prev_screen_position = b.x * prev_screen_position_in[0] + b.y * prev_screen_position_in[1] + b.z * prev_screen_position_in[2];
+#endif
+#if defined(MODE_DUAL_PARABOLOID)
+	dp_clip = b.x * dp_clip_in[0] + b.y * dp_clip_in[1] + b.z * dp_clip_in[2];
+#endif
+	instance_index_interp = instance_index_interp_in[0];
+#if defined(USE_MULTIVIEW)
+	combined_projected = b.x * combined_projected_in[0] + b.y * combined_projected_in[1] + b.z * combined_projected_in[2];
+#endif
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && defined(USE_VERTEX_LIGHTING)
+	diffuse_light_interp = b.x * diffuse_light_interp_in[0] + b.y * diffuse_light_interp_in[1] + b.z * diffuse_light_interp_in[2];
+#endif
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && defined(USE_VERTEX_LIGHTING)
+	specular_light_interp = b.x * specular_light_interp_in[0] + b.y * specular_light_interp_in[1] + b.z * specular_light_interp_in[2];
+#endif
+#if defined(POINT_SIZE_USED) && defined(POINT_COORD_USED)
+	point_coord_interp = b.x * point_coord_interp_in[0] + b.y * point_coord_interp_in[1] + b.z * point_coord_interp_in[2];
+#endif
+
+	// Test shape: 0 on triangle edges (no cracks), 1 at the centre.
+	float bump = 27.0 * b.x * b.y * b.z;
+	vec4 offset = bump * (b.x * tess_offset_clip_in[0] + b.y * tess_offset_clip_in[1] + b.z * tess_offset_clip_in[2]);
+
+	gl_Position = b.x * gl_in[0].gl_Position + b.y * gl_in[1].gl_Position + b.z * gl_in[2].gl_Position + offset;
+#if defined(MOTION_VECTORS)
+	screen_position += offset;
+	prev_screen_position += offset;
+#endif
+#if defined(NORMAL_USED) && !defined(MODE_DUAL_PARABOLOID) && !defined(MODE_RENDER_MATERIAL)
+	float height = b.x * tess_params_in[0].y + b.y * tess_params_in[1].y + b.z * tess_params_in[2].y;
+	vertex_interp += normalize(normal_interp) * bump * height;
+#endif
 }
 
 #[fragment]
