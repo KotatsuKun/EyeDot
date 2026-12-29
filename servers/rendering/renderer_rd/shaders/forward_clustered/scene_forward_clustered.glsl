@@ -185,7 +185,9 @@ invariant gl_Position;
 
 #ifdef USE_TESSELLATION
 layout(location = 15) out vec4 tess_offset_clip;
-layout(location = 16) out vec2 tess_params; // x: level, y: bump height
+layout(location = 16) out vec4 tess_params; // x: level, y: height, z: smoothing, w: midlevel
+layout(location = 17) out vec4 tess_normal_clip;
+invariant tess_normal_clip;
 invariant tess_offset_clip;
 invariant tess_params;
 #endif
@@ -454,6 +456,8 @@ void vertex_shader(vec3 vertex_input,
 
 	float tess_level = 8.0;
 	float tess_height = 0.15;
+	float tess_smoothing = 0.0;
+	float tess_midlevel = 0.0;
 
 	{
 #CODE : VERTEX
@@ -542,10 +546,12 @@ void vertex_shader(vec3 vertex_input,
 #ifdef USE_TESSELLATION
 #if defined(MODE_DUAL_PARABOLOID) || defined(MODE_RENDER_MATERIAL)
 	tess_offset_clip = vec4(0.0);
-	tess_params = vec2(tess_level, 0.0);
+	tess_params = vec4(tess_level, 0.0, 0.0, 0.0);
+	tess_normal_clip = vec4(0.0);
 #else
 	tess_offset_clip = projection_matrix * vec4(normal_interp * tess_height, 0.0);
-	tess_params = vec2(tess_level, tess_height);
+	tess_params = vec4(tess_level, tess_height, clamp(tess_smoothing, 0.0, 1.0), tess_midlevel);
+	tess_normal_clip = projection_matrix * vec4(normalize(normal_interp), 0.0);
 #endif
 #endif
 
@@ -885,6 +891,12 @@ void main() {
 
 #VERSION_DEFINES
 
+// scene_forward_clustered_inc.glsl derives this for the vertex and fragment
+// stages. Without the same rule here, tangents are lost and normal maps break.
+#if !defined(TANGENT_USED) && (defined(NORMAL_MAP_USED) || defined(BENT_NORMAL_MAP_USED) || defined(LIGHT_ANISOTROPY_USED))
+#define TANGENT_USED
+#endif
+
 layout(vertices = 3) out;
 
 layout(location = 0) in vec3 vertex_interp_in[];
@@ -945,8 +957,10 @@ layout(location = 14) out vec2 point_coord_interp_out[];
 #endif
 layout(location = 15) in vec4 tess_offset_clip_in[];
 layout(location = 15) out vec4 tess_offset_clip_out[];
-layout(location = 16) in vec2 tess_params_in[];
-layout(location = 16) out vec2 tess_params_out[];
+layout(location = 16) in vec4 tess_params_in[];
+layout(location = 16) out vec4 tess_params_out[];
+layout(location = 17) in vec4 tess_normal_clip_in[];
+layout(location = 17) out vec4 tess_normal_clip_out[];
 
 void main() {
 	gl_out[gl_InvocationID].gl_Position = gl_in[gl_InvocationID].gl_Position;
@@ -993,6 +1007,7 @@ void main() {
 #endif
 	tess_offset_clip_out[gl_InvocationID] = tess_offset_clip_in[gl_InvocationID];
 	tess_params_out[gl_InvocationID] = tess_params_in[gl_InvocationID];
+	tess_normal_clip_out[gl_InvocationID] = tess_normal_clip_in[gl_InvocationID];
 
 	if (gl_InvocationID == 0) {
 		float l0 = clamp(tess_params_in[0].x, 1.0, 64.0);
@@ -1013,6 +1028,12 @@ void main() {
 #extension GL_EXT_samplerless_texture_functions : require
 
 #VERSION_DEFINES
+
+// scene_forward_clustered_inc.glsl derives this for the vertex and fragment
+// stages. Without the same rule here, tangents are lost and normal maps break.
+#if !defined(TANGENT_USED) && (defined(NORMAL_MAP_USED) || defined(BENT_NORMAL_MAP_USED) || defined(LIGHT_ANISOTROPY_USED))
+#define TANGENT_USED
+#endif
 
 #ifdef USE_FRACTIONAL_SPACING
 // New segments grow out gradually as the level changes.
@@ -1106,24 +1127,45 @@ layout(location = 14) in vec2 point_coord_interp_in[];
 layout(location = 14) out vec2 point_coord_interp;
 #endif
 layout(location = 15) in vec4 tess_offset_clip_in[];
-layout(location = 16) in vec2 tess_params_in[];
+layout(location = 16) in vec4 tess_params_in[];
+layout(location = 17) in vec4 tess_normal_clip_in[];
 
 #ifdef TESS_HEIGHT_MAP_BINDING
 layout(set = MATERIAL_UNIFORM_SET, binding = TESS_HEIGHT_MAP_BINDING) uniform texture2D tess_height_texture;
 
-// Bilinear filtering with repeat, done by hand on mip level 0.
-float sample_height(vec2 uv) {
-	ivec2 size = textureSize(tess_height_texture, 0);
+// Bilinear filtering with repeat on one mip level.
+float sample_mip(vec2 uv, int mip) {
+	ivec2 size = textureSize(tess_height_texture, mip);
 	vec2 pos = uv * vec2(size) - 0.5;
 	ivec2 base = ivec2(floor(pos));
 	vec2 f = fract(pos);
 	ivec2 p0 = ivec2(mod(vec2(base), vec2(size)));
 	ivec2 p1 = ivec2(mod(vec2(base + 1), vec2(size)));
-	float a = texelFetch(tess_height_texture, p0, 0).r;
-	float b = texelFetch(tess_height_texture, ivec2(p1.x, p0.y), 0).r;
-	float c = texelFetch(tess_height_texture, ivec2(p0.x, p1.y), 0).r;
-	float d = texelFetch(tess_height_texture, p1, 0).r;
+	float a = texelFetch(tess_height_texture, p0, mip).r;
+	float b = texelFetch(tess_height_texture, ivec2(p1.x, p0.y), mip).r;
+	float c = texelFetch(tess_height_texture, ivec2(p0.x, p1.y), mip).r;
+	float d = texelFetch(tess_height_texture, p1, mip).r;
 	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// Blend the two nearest mip levels.
+float sample_height(vec2 uv, float lod) {
+	int mip = int(lod);
+	int next = min(mip + 1, textureQueryLevels(tess_height_texture) - 1);
+	return mix(sample_mip(uv, mip), sample_mip(uv, next), fract(lod));
+}
+
+// Pick the mip whose texels are about as far apart as the new vertices.
+float height_lod() {
+	vec2 size = vec2(textureSize(tess_height_texture, 0));
+	vec2 e0 = abs(uv_interp_in[1] - uv_interp_in[0]) * size;
+	vec2 e1 = abs(uv_interp_in[2] - uv_interp_in[1]) * size;
+	vec2 e2 = abs(uv_interp_in[0] - uv_interp_in[2]) * size;
+	vec2 longest = max(e0, max(e1, e2));
+	vec3 b = gl_TessCoord;
+	float level = clamp(b.x * tess_params_in[0].x + b.y * tess_params_in[1].x + b.z * tess_params_in[2].x, 1.0, 64.0);
+	float lod = log2(max(max(longest.x, longest.y) / level, 1.0));
+	return min(lod, float(textureQueryLevels(tess_height_texture) - 1));
 }
 #endif
 
@@ -1173,7 +1215,10 @@ void main() {
 
 #ifdef TESS_HEIGHT_MAP_BINDING
 	// uv_interp was interpolated above, so this is the UV of the new vertex.
-	float shape = sample_height(uv_interp);
+	float lod = height_lod();
+	float midlevel = b.x * tess_params_in[0].w + b.y * tess_params_in[1].w + b.z * tess_params_in[2].w;
+	// Like Blender: heights above the midlevel move out, below it move in.
+	float shape = sample_height(uv_interp, lod) - midlevel;
 #else
 	// Test shape: 0 on triangle edges (no cracks), 1 at the centre.
 	float shape = 27.0 * b.x * b.y * b.z;
@@ -1181,15 +1226,31 @@ void main() {
 	vec4 offset = shape * (b.x * tess_offset_clip_in[0] + b.y * tess_offset_clip_in[1] + b.z * tess_offset_clip_in[2]);
 
 	gl_Position = b.x * gl_in[0].gl_Position + b.y * gl_in[1].gl_Position + b.z * gl_in[2].gl_Position + offset;
+	// Phong tessellation: pull each new point toward the tangent planes of the
+	// three corners, so a low-poly curved mesh becomes round. Flat faces stay flat.
+	float smoothing = b.x * tess_params_in[0].z + b.y * tess_params_in[1].z + b.z * tess_params_in[2].z;
+	vec3 flat_pos = b.x * vertex_interp_in[0] + b.y * vertex_interp_in[1] + b.z * vertex_interp_in[2];
+	vec3 smooth_move = vec3(0.0);
+	for (int i = 0; i < 3; i++) {
+		vec3 n = normalize(normal_interp_in[i]);
+		float above = dot(flat_pos - vertex_interp_in[i], n); // Height over that corner's plane.
+		float amount = smoothing * b[i] * above;
+		smooth_move -= amount * n;
+		vec4 clip_move = -amount * tess_normal_clip_in[i];
+		offset += clip_move;
+		gl_Position += clip_move;
+	}
+
 #if defined(MOTION_VECTORS)
 	screen_position += offset;
 	prev_screen_position += offset;
 #endif
 #if defined(NORMAL_USED) && !defined(MODE_DUAL_PARABOLOID) && !defined(MODE_RENDER_MATERIAL)
 	float height = b.x * tess_params_in[0].y + b.y * tess_params_in[1].y + b.z * tess_params_in[2].y;
-	vertex_interp += normalize(normal_interp) * shape * height;
+	vertex_interp += smooth_move + normalize(normal_interp) * shape * height;
 
-#ifdef TESS_HEIGHT_MAP_BINDING
+// With tessellation_fragment_normals the fragment shader does the bump itself.
+#if defined(TESS_HEIGHT_MAP_BINDING) && !defined(TESS_FRAGMENT_NORMALS)
 	// Tilt the normal by the slope of the height map.
 	// 1. How far the surface moves in view space per unit of U and of V.
 	vec3 e1 = vertex_interp_in[1] - vertex_interp_in[0];
@@ -1202,9 +1263,9 @@ void main() {
 		vec3 dpdv = (e2 * d1.x - e1 * d2.x) / uv_det;
 
 		// 2. How much the height changes per unit of U and of V (one texel each way).
-		vec2 texel = 1.0 / vec2(textureSize(tess_height_texture, 0));
-		float dhdu = (sample_height(uv_interp + vec2(texel.x, 0.0)) - sample_height(uv_interp - vec2(texel.x, 0.0))) / (2.0 * texel.x);
-		float dhdv = (sample_height(uv_interp + vec2(0.0, texel.y)) - sample_height(uv_interp - vec2(0.0, texel.y))) / (2.0 * texel.y);
+		vec2 texel = exp2(lod) / vec2(textureSize(tess_height_texture, 0));
+		float dhdu = (sample_height(uv_interp + vec2(texel.x, 0.0), lod) - sample_height(uv_interp - vec2(texel.x, 0.0), lod)) / (2.0 * texel.x);
+		float dhdv = (sample_height(uv_interp + vec2(0.0, texel.y), lod) - sample_height(uv_interp - vec2(0.0, texel.y), lod)) / (2.0 * texel.y);
 
 		// 3. Turn both into a slope along the surface and lean the normal away from it.
 		vec3 n = normalize(normal_interp);
@@ -1214,6 +1275,11 @@ void main() {
 		if (abs(area) > 1e-12) {
 			vec3 slope = (r1 * dhdu + r2 * dhdv) / area;
 			normal_interp = normalize(n - height * slope);
+#ifdef TANGENT_USED
+			// Keep the tangent frame square to the new normal, for normal maps.
+			tangent_interp = normalize(tangent_interp - normal_interp * dot(normal_interp, tangent_interp));
+			binormal_interp = normalize(binormal_interp - normal_interp * dot(normal_interp, binormal_interp));
+#endif
 		}
 	}
 #endif

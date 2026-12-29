@@ -594,6 +594,11 @@ void BaseMaterial3D::init_shaders() {
 	shader_names->heightmap_max_layers = "heightmap_max_layers";
 	shader_names->heightmap_flip = "heightmap_flip";
 
+	shader_names->tessellation_level = "tessellation_level";
+	shader_names->tessellation_smoothing = "tessellation_smoothing";
+	shader_names->tessellation_height = "tessellation_height";
+	shader_names->tessellation_midlevel = "tessellation_midlevel";
+
 	shader_names->grow = "grow";
 
 	shader_names->ao_light_affect = "ao_light_affect";
@@ -622,6 +627,7 @@ void BaseMaterial3D::init_shaders() {
 	shader_names->texture_names[TEXTURE_EMISSION] = "texture_emission";
 	shader_names->texture_names[TEXTURE_NORMAL] = "texture_normal";
 	shader_names->texture_names[TEXTURE_BENT_NORMAL] = "texture_bent_normal";
+	shader_names->texture_names[TEXTURE_TESSELLATION_HEIGHT] = "tess_height_map";
 	shader_names->texture_names[TEXTURE_RIM] = "texture_rim";
 	shader_names->texture_names[TEXTURE_CLEARCOAT] = "texture_clearcoat";
 	shader_names->texture_names[TEXTURE_FLOWMAP] = "texture_flowmap";
@@ -888,6 +894,12 @@ void BaseMaterial3D::_update_shader() {
 		} else if (alpha_antialiasing_mode == ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE_AND_TO_ONE) {
 			code += ", alpha_to_coverage_and_one";
 		}
+	}
+
+	// Tessellation exists only in Forward+, and triplanar mapping needs varyings it can't pass on yet.
+	const bool use_tessellation = features[FEATURE_TESSELLATION] && !flags[FLAG_UV1_USE_TRIPLANAR] && !flags[FLAG_UV2_USE_TRIPLANAR] && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+	if (use_tessellation) {
+		code += ", tessellation, tessellation_fractional, tessellation_fragment_normals";
 	}
 
 	code += ";\n";
@@ -1190,6 +1202,16 @@ uniform vec3 uv2_offset;
 		code += "uniform float fov_override : hint_range(1.0, 179.0, 0.1);\n";
 	}
 
+	if (use_tessellation) {
+		code += R"(
+uniform float tessellation_level : hint_range(1.0, 64.0, 0.1);
+uniform float tessellation_smoothing : hint_range(0.0, 1.0, 0.01);
+uniform float tessellation_height : hint_range(-16.0, 16.0, 0.001);
+uniform float tessellation_midlevel : hint_range(0.0, 1.0, 0.001);
+uniform sampler2D tess_height_map : hint_default_black, repeat_enable;
+)";
+	}
+
 	// Generate vertex shader.
 	code += R"(
 void vertex() {)";
@@ -1461,6 +1483,15 @@ void vertex() {)";
 		PROJECTION_MATRIX[0][0] = f / aspect;
 		PROJECTION_MATRIX[1][1] = f;
 	}
+)";
+	}
+
+	if (use_tessellation) {
+		code += R"(
+	TESS_LEVEL = tessellation_level;
+	TESS_SMOOTHING = tessellation_smoothing;
+	TESS_HEIGHT = tessellation_height;
+	TESS_MIDLEVEL = tessellation_midlevel;
 )";
 	}
 
@@ -2083,6 +2114,30 @@ void fragment() {)";
 )";
 	}
 
+	if (use_tessellation) {
+		// Bump: light the displaced surface using the full-resolution height map.
+		// NORMAL is still the undisplaced normal here, so nothing is counted twice.
+		code += R"(
+	{
+		vec2 uv_dx = dFdx(UV);
+		vec2 uv_dy = dFdy(UV);
+		float h = textureGrad(tess_height_map, UV, uv_dx, uv_dy).r;
+		float dh_dx = (textureGrad(tess_height_map, UV + uv_dx, uv_dx, uv_dy).r - h) * tessellation_height;
+		float dh_dy = (textureGrad(tess_height_map, UV + uv_dy, uv_dx, uv_dy).r - h) * tessellation_height;
+
+		vec3 pos_dx = dFdx(VERTEX);
+		vec3 pos_dy = dFdy(VERTEX);
+		vec3 r1 = cross(pos_dy, NORMAL);
+		vec3 r2 = cross(NORMAL, pos_dx);
+		float det = dot(pos_dx, r1);
+		vec3 bumped = abs(det) * NORMAL - sign(det) * (dh_dx * r1 + dh_dy * r2);
+		if (dot(bumped, bumped) > 0.0) {
+			NORMAL = normalize(bumped);
+		}
+	}
+)";
+	}
+
 	code += "}\n";
 
 	// We must create the shader outside the shader_map_mutex to avoid potential deadlocks with
@@ -2306,6 +2361,42 @@ void BaseMaterial3D::set_heightmap_scale(float p_heightmap_scale) {
 
 float BaseMaterial3D::get_heightmap_scale() const {
 	return heightmap_scale;
+}
+
+void BaseMaterial3D::set_tessellation_level(float p_level) {
+	tessellation_level = p_level;
+	_material_set_param(shader_names->tessellation_level, p_level);
+}
+
+float BaseMaterial3D::get_tessellation_level() const {
+	return tessellation_level;
+}
+
+void BaseMaterial3D::set_tessellation_smoothing(float p_smoothing) {
+	tessellation_smoothing = p_smoothing;
+	_material_set_param(shader_names->tessellation_smoothing, p_smoothing);
+}
+
+float BaseMaterial3D::get_tessellation_smoothing() const {
+	return tessellation_smoothing;
+}
+
+void BaseMaterial3D::set_tessellation_height(float p_height) {
+	tessellation_height = p_height;
+	_material_set_param(shader_names->tessellation_height, p_height);
+}
+
+float BaseMaterial3D::get_tessellation_height() const {
+	return tessellation_height;
+}
+
+void BaseMaterial3D::set_tessellation_midlevel(float p_midlevel) {
+	tessellation_midlevel = p_midlevel;
+	_material_set_param(shader_names->tessellation_midlevel, p_midlevel);
+}
+
+float BaseMaterial3D::get_tessellation_midlevel() const {
+	return tessellation_midlevel;
 }
 
 void BaseMaterial3D::set_subsurface_scattering_strength(float p_subsurface_scattering_strength) {
@@ -3430,6 +3521,14 @@ void BaseMaterial3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_anisotropy", "anisotropy"), &BaseMaterial3D::set_anisotropy);
 	ClassDB::bind_method(D_METHOD("get_anisotropy"), &BaseMaterial3D::get_anisotropy);
 
+	ClassDB::bind_method(D_METHOD("set_tessellation_level", "level"), &BaseMaterial3D::set_tessellation_level);
+	ClassDB::bind_method(D_METHOD("get_tessellation_level"), &BaseMaterial3D::get_tessellation_level);
+	ClassDB::bind_method(D_METHOD("set_tessellation_smoothing", "smoothing"), &BaseMaterial3D::set_tessellation_smoothing);
+	ClassDB::bind_method(D_METHOD("get_tessellation_smoothing"), &BaseMaterial3D::get_tessellation_smoothing);
+	ClassDB::bind_method(D_METHOD("set_tessellation_height", "height"), &BaseMaterial3D::set_tessellation_height);
+	ClassDB::bind_method(D_METHOD("get_tessellation_height"), &BaseMaterial3D::get_tessellation_height);
+	ClassDB::bind_method(D_METHOD("set_tessellation_midlevel", "midlevel"), &BaseMaterial3D::set_tessellation_midlevel);
+	ClassDB::bind_method(D_METHOD("get_tessellation_midlevel"), &BaseMaterial3D::get_tessellation_midlevel);
 	ClassDB::bind_method(D_METHOD("set_heightmap_scale", "heightmap_scale"), &BaseMaterial3D::set_heightmap_scale);
 	ClassDB::bind_method(D_METHOD("get_heightmap_scale"), &BaseMaterial3D::get_heightmap_scale);
 
@@ -3697,6 +3796,14 @@ void BaseMaterial3D::_bind_methods() {
 	ADD_PROPERTYI(PropertyInfo(Variant::BOOL, "ao_on_uv2"), "set_flag", "get_flag", FLAG_AO_ON_UV2);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "ao_texture_channel", PROPERTY_HINT_ENUM, "Red,Green,Blue,Alpha,Gray"), "set_ao_texture_channel", "get_ao_texture_channel");
 
+	ADD_GROUP("Tessellation", "tessellation_");
+	ADD_PROPERTYI(PropertyInfo(Variant::BOOL, "tessellation_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_feature", "get_feature", FEATURE_TESSELLATION);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tessellation_level", PROPERTY_HINT_RANGE, "1,64,0.1"), "set_tessellation_level", "get_tessellation_level");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tessellation_smoothing", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_tessellation_smoothing", "get_tessellation_smoothing");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tessellation_height", PROPERTY_HINT_RANGE, "-16,16,0.001"), "set_tessellation_height", "get_tessellation_height");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tessellation_midlevel", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_tessellation_midlevel", "get_tessellation_midlevel");
+	ADD_PROPERTYI(PropertyInfo(Variant::OBJECT, "tessellation_texture", PROPERTY_HINT_RESOURCE_TYPE, Texture2D::get_class_static()), "set_texture", "get_texture", TEXTURE_TESSELLATION_HEIGHT);
+
 	ADD_GROUP("Height", "heightmap_");
 	ADD_PROPERTYI(PropertyInfo(Variant::BOOL, "heightmap_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_feature", "get_feature", FEATURE_HEIGHT_MAPPING);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "heightmap_scale", PROPERTY_HINT_RANGE, "-16,16,0.001"), "set_heightmap_scale", "get_heightmap_scale");
@@ -3814,6 +3921,7 @@ void BaseMaterial3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(TEXTURE_EMISSION);
 	BIND_ENUM_CONSTANT(TEXTURE_NORMAL);
 	BIND_ENUM_CONSTANT(TEXTURE_BENT_NORMAL);
+	BIND_ENUM_CONSTANT(TEXTURE_TESSELLATION_HEIGHT);
 	BIND_ENUM_CONSTANT(TEXTURE_RIM);
 	BIND_ENUM_CONSTANT(TEXTURE_CLEARCOAT);
 	BIND_ENUM_CONSTANT(TEXTURE_FLOWMAP);
@@ -3866,6 +3974,7 @@ void BaseMaterial3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(FEATURE_DETAIL);
 	BIND_ENUM_CONSTANT(FEATURE_BENT_NORMAL_MAPPING);
 	BIND_ENUM_CONSTANT(FEATURE_PARTICLES_ANIMATION);
+	BIND_ENUM_CONSTANT(FEATURE_TESSELLATION);
 	BIND_ENUM_CONSTANT(FEATURE_MAX);
 
 	BIND_ENUM_CONSTANT(BLEND_MODE_MIX);
@@ -3979,6 +4088,10 @@ BaseMaterial3D::BaseMaterial3D(bool p_orm) :
 	set_clearcoat_roughness(0.5);
 	set_anisotropy(0);
 	set_heightmap_scale(5.0);
+	set_tessellation_level(16.0);
+	set_tessellation_smoothing(0.0);
+	set_tessellation_height(0.1);
+	set_tessellation_midlevel(0.5);
 	set_subsurface_scattering_strength(0);
 	set_backlight(Color(0, 0, 0));
 	set_transmittance_color(Color(1, 1, 1, 1));

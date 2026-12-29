@@ -155,6 +155,8 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	actions.write_flag_pointers["PROJECTION_MATRIX"] = &writes_modelview_or_projection;
 	actions.write_flag_pointers["VERTEX"] = &uses_vertex;
 	actions.write_flag_pointers["TESS_HEIGHT"] = &uses_vertex;
+	actions.write_flag_pointers["TESS_SMOOTHING"] = &uses_vertex;
+	actions.write_flag_pointers["TESS_MIDLEVEL"] = &uses_vertex;
 	actions.write_flag_pointers["POSITION"] = &uses_position;
 	actions.write_flag_pointers["TANGENT"] = &writes_tangent;
 	actions.write_flag_pointers["BINORMAL"] = &writes_tangent;
@@ -760,6 +762,8 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.renames["COLOR"] = "color_interp";
 		actions.renames["POINT_SIZE"] = "point_size";
 		actions.renames["TESS_LEVEL"] = "tess_level";
+		actions.renames["TESS_SMOOTHING"] = "tess_smoothing";
+		actions.renames["TESS_MIDLEVEL"] = "tess_midlevel";
 		actions.renames["TESS_HEIGHT"] = "tess_height";
 		actions.renames["INSTANCE_ID"] = "INSTANCE_INDEX";
 		actions.renames["VERTEX_ID"] = "VERTEX_INDEX";
@@ -906,6 +910,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.render_mode_defines["skip_vertex_transform"] = "#define SKIP_TRANSFORM_USED\n";
 		actions.render_mode_defines["world_vertex_coords"] = "#define VERTEX_WORLD_COORDS_USED\n";
 		actions.render_mode_defines["ensure_correct_normals"] = "#define ENSURE_CORRECT_NORMALS\n";
+		actions.render_mode_defines["tessellation_fragment_normals"] = "#define TESS_FRAGMENT_NORMALS\n";
 		actions.render_mode_defines["cull_front"] = "#define DO_SIDE_CHECK\n";
 		actions.render_mode_defines["cull_disabled"] = "#define DO_SIDE_CHECK\n";
 		actions.render_mode_defines["particle_trails"] = "#define USE_PARTICLE_TRAILS\n";
